@@ -265,3 +265,34 @@ Expected: `Tests run: 14, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS
    Ownership is enforced both in `SupportService` and inside every `SupportTools` method via `orderService.getOrder(caller, orderId)`.
 3. **What happens if Gemini hits quota (429), times out, or skips calling tools?**
    `GeminiClient` returns `null`, and `SupportService` immediately returns a clear template answer built from the real DB/Redis data with `source: "fallback"`.
+
+---
+
+## Phase 7: Simulator, bonus rate limiting, and final README
+
+### What was built (file by file)
+- `src/main/java/com/tomatolive/sim/SimulatorMain.java` — Standalone Java load simulator taking `--url`, `--orders`, `--riders`, using `/api/eval/actors`, sending 5s rider GPS pings, signing webhooks, accepting offers, delivering orders, and printing `/api/admin/invariants`.
+- `src/main/java/com/tomatolive/shared/RateLimitFilter.java` — Redis-backed fixed-window rate limiter on `/api/auth/**` and `/api/support/ask` (Bonus 1), keeping location, offers, orders, and eval routes unrestricted for load testing.
+- `README.md` — Final project documentation with Mermaid architecture diagram, local setup, Render deployment, environment variables, SSE channel docs, design decisions, and known limits.
+
+### How one request flows through it
+1. `RateLimitFilter` checks `/api/auth/**` (per IP) and `/api/support/ask` (per user) against a 1-minute Redis counter (`INCR` + `EXPIRE`), returning `429 RATE_LIMITED` if exceeded.
+2. `SimulatorMain` drives the full end-to-end lifecycle concurrently over HTTP against either `http://localhost:8080` or your live Render URL and finishes by verifying `double_assignments == 0` and `over_capacity_riders == 0`.
+
+### Why this design, and one alternative rejected
+- **Why:** Putting `SimulatorMain` in `src/main/java` lets it run with one standard Maven command (`./mvnw -q exec:java -Dexec.mainClass=com.tomatolive.sim.SimulatorMain ...`) using the exact `HttpClient` and Jackson 3 dependencies already in `pom.xml`.
+- **Alternative rejected:** Writing a separate Python/Node script, which would duplicate HMAC signing and JSON models outside the Java codebase.
+
+### Verification commands & expected output
+```bash
+JAVA_HOME=/home/arijit/.jdks/temurin-25 ./mvnw clean test
+```
+Expected: `Tests run: 14, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS`.
+
+### 3 Interview Questions
+1. **Why rate-limit `/api/auth/**` and `/api/support/ask` but not `/api/riders/:id/location`?**
+   Auth (brute-force) and AI support (Gemini API cost) are abuse-prone, whereas 100 riders pinging every 5 seconds is normal high-frequency traffic.
+2. **What does `/api/admin/invariants` prove after a 200-order simulation?**
+   It proves that under concurrent load, no order was accepted by two riders (`double_assignments == 0`) and no rider exceeded their capacity (`over_capacity_riders == 0`).
+3. **Why does the simulator use `/api/eval/actors` instead of `/api/auth/register`?**
+   Bulk-inserting 300+ actors without BCrypt hashing lets the load test start in milliseconds instead of ~30 seconds.

@@ -44,3 +44,7 @@
 - Updated `AdminController.java` with `GET /api/admin/delays` and `OrderService.java` (`if`-based role checks).
 - Generated `SupportIntegrationTest`.
 - Appended Phase 6 notes to `docs/WALKTHROUGH.md`, `docs/BUGS.md`, and `docs/AI_USAGE.md`.
+
+## Phase 7: What AI generated
+- Generated `SimulatorMain.java`, `RateLimitFilter.java`, and `README.md`.
+- Appended Phase 7 notes to `docs/WALKTHROUGH.md` and `docs/AI_USAGE.md`.

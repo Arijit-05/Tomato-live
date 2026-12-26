@@ -2,7 +2,7 @@
 
 Real-time food delivery backend built with **Java 25**, **Spring Boot 4.1.4**, **PostgreSQL** (`JdbcClient` + Flyway), **Redis** (GEO, Lua job queue, Pub/Sub), **SSE**, and **Gemini function calling**.
 
-- **Live URL:** `<replace-with-your-render-url>` (Swagger UI at `/docs`, health at `/health`)
+- **Live URL:** `https://tomato-live-ugnl.onrender.com` (Swagger UI at `/docs`, health at `/health`)
 
 ---
 

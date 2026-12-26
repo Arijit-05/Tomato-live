@@ -13,3 +13,8 @@
 2. **Error:** `HealthControllerTest.unknownRouteReturnsStandard404Error` returned `401` instead of `404`.
    - **Cause:** Once Spring Security was added, unauthenticated requests to unknown routes were rejected with `401 UNAUTHORIZED` before reaching `DispatcherServlet`.
    - **Fix:** Issued a valid JWT in `HealthControllerTest.unknownRouteReturnsStandard404Error` so the request passes authentication and exercises the `404 NOT_FOUND` handler.
+
+## Phase 4
+1. **Error:** `NoSuchFieldError: Class com.tomatolive.orders.OrderService$2 does not have member field 'int[] $SwitchMap$com$tomatolive$auth$Role'` during incremental Maven test run.
+   - **Cause:** Adding an anonymous `TransactionSynchronization` inner class in `OrderService` shifted synthetic `$1`/`$2` class numbers while stale class files remained in `target/classes`.
+   - **Fix:** Ran `./mvnw clean test` to recompile all classes cleanly.

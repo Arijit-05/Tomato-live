@@ -155,3 +155,40 @@ Expected: `Tests run: 8, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS`
    Dispatch also filters candidates by `riders:lastseen`, so stale riders are never offered orders even before the sweeper removes them.
 3. **Why does `RiderLocationService` read active order IDs from Redis instead of Postgres?**
    So high-frequency location pings never touch Postgres, keeping the connection pool free and allowing Neon to sleep when idle.
+
+---
+
+## Phase 4: Dispatch worker, offers, accept, race tests
+
+### What was built (file by file)
+- `src/main/java/com/tomatolive/dispatch/DispatchQueue.java` — Redis sorted-set job queue (`dispatch:jobs`) with atomic Lua-script claiming (`ZRANGEBYSCORE` + `ZREM`), plus `dispatch:awaiting` set tracking unassigned `READY` orders.
+- `src/main/java/com/tomatolive/dispatch/DispatchService.java` — Implements `GEOSEARCH` + `lastseen` filtering, round-robin offer rounds, `FOR UPDATE SKIP LOCKED` rider locking, `active_count + unexpired_pending < capacity` checks, delayed expiry jobs, strict-lock-order `acceptOffer` (order -> offer -> rider), idempotent repeat accept (`200`), expired offer rejection (`409 OFFER_EXPIRED`), 15s reconciler (zero Postgres queries when `dispatch:awaiting` is empty), and startup recovery.
+- `src/main/java/com/tomatolive/dispatch/DispatchWorker.java` — `@Scheduled(fixedDelay = 500)` worker claiming due jobs via Lua and executing them on a bounded 4-thread pool, plus `@Scheduled(fixedDelay = 15_000)` reconciler and `ApplicationReadyEvent` recovery.
+- `src/main/java/com/tomatolive/dispatch/OfferController.java` — Exposes `GET /api/riders/:id/offers` and `POST /api/riders/:id/offers/:offerId/accept`.
+- `src/main/java/com/tomatolive/dispatch/AdminController.java` — Exposes `GET /api/admin/invariants` (`double_assignments` and `over_capacity_riders`).
+- `src/main/java/com/tomatolive/orders/OrderService.java` — Added `TransactionSynchronizationManager.registerSynchronization` after-commit hooks to enqueue `DISPATCH:<orderId>` on `READY` and clean up Redis active-order keys on `DELIVERED`/`CANCELLED`.
+- `src/test/java/com/tomatolive/dispatch/DispatchIntegrationTest.java` — Tests 50 parallel accepts of one offer, parallel dispatch capacity safety, offer expiry (`409 OFFER_EXPIRED`) + re-dispatch, and `GET /api/admin/invariants`.
+
+### How one request flows through it
+1. Restaurant marks an order `READY`; after the Postgres transaction commits, `OrderService` adds `DISPATCH:<orderId>` to `dispatch:jobs` and `orderId` to `dispatch:awaiting`.
+2. `DispatchWorker` polls every 500 ms, claims due jobs atomically with a Lua script, and runs `DispatchService.processDispatch(orderId)` on a bounded thread pool.
+3. `processDispatch` finds nearby online riders (`GEOSEARCH` + `lastseen`), skips riders already tried in the current round, locks the order (`FOR UPDATE`) and candidate rider (`FOR UPDATE SKIP LOCKED`), checks `active_count + pending < capacity`, inserts a `PENDING` offer (`expires_at = now + 30s`), and schedules an `EXPIRE` job.
+4. Rider calls `POST /api/riders/:id/offers/:offerId/accept`. `acceptOffer` locks `order -> offer -> rider` in one transaction, atomically increments `active_count` (`WHERE active_count < capacity`), assigns `orders.rider_id`, marks the offer `ACCEPTED`, and updates Redis after commit.
+
+### Why this design, and one alternative rejected
+- **Why:** A Redis sorted set + Lua script gives us delayed jobs (retries and 30s expiries) with zero external queue broker, while Postgres `FOR UPDATE SKIP LOCKED` + partial unique indexes + `CHECK (active_count <= capacity)` mathematically prevent double assignments and over-capacity riders.
+- **Alternative rejected:** Running dispatch synchronously inside `POST /api/orders/:id/status` (`READY`), which would block the restaurant's HTTP request and retry loop.
+
+### Verification commands & expected output
+```bash
+JAVA_HOME=/home/arijit/.jdks/openjdk-27.0.1.1 ./mvnw clean test
+```
+Expected: `Tests run: 10, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS`.
+
+### 3 Interview Questions
+1. **Why does `acceptOffer` always lock `order`, then `offer`, then `rider`?**
+   Consistent lock ordering prevents deadlocks when multiple transactions touch the same order, offer, and rider concurrently.
+2. **Why does `tryCreateOffer` use `FOR UPDATE SKIP LOCKED` on `riders`?**
+   If two dispatch worker threads try to offer different orders to the same rider simultaneously, `SKIP LOCKED` lets the second thread immediately skip to the next nearby rider instead of blocking.
+3. **Why does the 15-second reconciler check `dispatch:awaiting` in Redis first?**
+   When there are no active unassigned `READY` orders, `dispatch:awaiting` is empty, so the reconciler returns without touching Postgres—allowing Neon's free database to sleep.

@@ -26,3 +26,9 @@
 - Added `spring-boot-starter-data-redis` to `pom.xml`, `@EnableScheduling` + `Clock` bean to `TomatoLiveApplication.java`.
 - Generated `riders` package (`RiderLocationService`, `RiderController`, `RiderOfflineSweeper`) and `RiderLocationIntegrationTest`.
 - Appended Phase 3 notes to `docs/WALKTHROUGH.md` and `docs/AI_USAGE.md`.
+
+## Phase 4: What AI generated
+- Generated `dispatch` package (`DispatchQueue`, `DispatchService`, `DispatchWorker`, `OfferController`, `AdminController`).
+- Updated `OrderService.java` with after-commit dispatch and cleanup hooks.
+- Generated `DispatchIntegrationTest`.
+- Appended Phase 4 notes to `docs/WALKTHROUGH.md`, `docs/BUGS.md`, and `docs/AI_USAGE.md`.

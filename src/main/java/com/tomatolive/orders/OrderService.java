@@ -2,6 +2,8 @@ package com.tomatolive.orders;
 
 import com.tomatolive.auth.AuthPrincipal;
 import com.tomatolive.auth.Role;
+import com.tomatolive.dispatch.DispatchQueue;
+import com.tomatolive.riders.RiderLocationService;
 import com.tomatolive.shared.ApiException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -13,10 +15,13 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
@@ -26,14 +31,20 @@ public class OrderService {
     private final JdbcClient jdbc;
     private final TransactionTemplate txTemplate;
     private final ObjectMapper objectMapper;
+    private final DispatchQueue dispatchQueue;
+    private final StringRedisTemplate redis;
 
     public OrderService(
             JdbcClient jdbc,
             PlatformTransactionManager txManager,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            DispatchQueue dispatchQueue,
+            StringRedisTemplate redis) {
         this.jdbc = jdbc;
         this.txTemplate = new TransactionTemplate(txManager);
         this.objectMapper = objectMapper;
+        this.dispatchQueue = dispatchQueue;
+        this.redis = redis;
     }
 
     public record OrderItem(String name, int qty, BigDecimal price) {}
@@ -215,6 +226,23 @@ public class OrderService {
                         .param("orderId", orderId)
                         .update();
             }
+
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    if (targetStatus == OrderStatus.READY) {
+                        dispatchQueue.enqueueDispatch(orderId, 0);
+                    } else if (targetStatus == OrderStatus.DELIVERED || targetStatus == OrderStatus.CANCELLED) {
+                        dispatchQueue.markOrderAssignedOrDone(orderId);
+                        if (order.riderId() != null) {
+                            redis.opsForSet().remove(
+                                    RiderLocationService.riderActiveOrdersKey(order.riderId()),
+                                    orderId.toString());
+                        }
+                        redis.delete("order:meta:" + orderId);
+                    }
+                }
+            });
 
             return updated;
         });

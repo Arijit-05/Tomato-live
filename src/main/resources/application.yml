@@ -26,6 +26,8 @@ webhook:
 enable-eval-hooks: ${ENABLE_EVAL_HOOKS:true}
 offer-timeout-ms: ${OFFER_TIMEOUT_MS:30000}
 dispatch-radius-km: ${DISPATCH_RADIUS_KM:5}
+rider:
+  offline-timeout-ms: ${RIDER_OFFLINE_TIMEOUT_MS:60000}
 
 gemini:
   api-key: ${GEMINI_API_KEY:}

@@ -117,3 +117,41 @@ Expected: `Tests run: 7, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS`
    `MessageDigest.isEqual` runs in constant time, preventing timing side-channel attacks where an attacker guesses signature bytes by measuring response times.
 3. **What happens if two identical `POST /api/orders` requests with the same `Idempotency-Key` arrive at the exact same millisecond?**
    Both insert their own `orders` row in separate transactions, then race on `order_idempotency`'s primary key `(customer_id, idempotency_key)`. One commits; the loser hits `DuplicateKeyException`, its transaction rolls back (leaving no orphan order), and it returns the winner's order.
+
+---
+
+## Phase 3: Rider locations and offline detection
+
+### What was built (file by file)
+- `pom.xml` — Added `spring-boot-starter-data-redis` (`StringRedisTemplate`).
+- `src/main/java/com/tomatolive/TomatoLiveApplication.java` — Enabled `@EnableScheduling` and exposed a `Clock` bean (injectable for time-based tests).
+- `src/main/resources/application.yml` — Added `rider.offline-timeout-ms` (`${RIDER_OFFLINE_TIMEOUT_MS:60000}`).
+- `src/main/java/com/tomatolive/riders/RiderLocationService.java` — Handles `POST /api/riders/:id/location` using a single Redis pipeline (`GEOADD riders:geo`, `ZADD riders:lastseen`) and publishes `location` events to Redis Pub/Sub (`order:events:<orderId>`) for any active orders in `rider:active_orders:<riderId>` without querying Postgres.
+- `src/main/java/com/tomatolive/riders/RiderController.java` — Exposes `POST /api/riders/:id/location` with `@DecimalMin`/`@DecimalMax` validation.
+- `src/main/java/com/tomatolive/riders/RiderOfflineSweeper.java` — `@Scheduled(fixedDelay = 10_000)` job that finds riders silent for >60s in `riders:lastseen` and removes them from both `riders:geo` and `riders:lastseen` in one Redis pipeline.
+- `src/test/java/com/tomatolive/riders/RiderLocationIntegrationTest.java` — Verifies ownership (`403`), validation (`400`), Redis `GEOADD` + `ZADD`, and offline rider removal after timeout.
+
+### How one request flows through it
+1. A rider sends `POST /api/riders/:id/location` with `{"lat":12.9716,"lng":77.5946}`.
+2. `RiderLocationService` checks that the JWT belongs to that exact rider (`403` otherwise).
+3. In **one Redis pipeline** (a single network round-trip), it runs `GEOADD riders:geo` and `ZADD riders:lastseen <nowMs>`.
+4. It reads `rider:active_orders:<riderId>` from Redis and publishes a `location` event to each active order's pub/sub channel—touching zero Postgres connections.
+5. Every 10 seconds, `RiderOfflineSweeper` queries `riders:lastseen` for scores older than `now - 60s` and removes them from both Redis sets in one pipeline.
+
+### Why this design, and one alternative rejected
+- **Why:** Writing GPS pings only to Redis in a single pipeline keeps location updates sub-millisecond and lets Neon Postgres sleep when there are no active orders.
+- **Alternative rejected:** Writing every rider GPS ping to a Postgres `rider_locations` table, which would overload the small database connection pool (10 connections) and prevent Postgres from sleeping.
+
+### Verification commands & expected output
+```bash
+JAVA_HOME=/home/arijit/.jdks/openjdk-27.0.1.1 ./mvnw test
+```
+Expected: `Tests run: 8, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS`.
+
+### 3 Interview Questions
+1. **Why use a Redis pipeline for `GEOADD` and `ZADD`?**
+   Pipelining sends both commands in one network round-trip instead of two, cutting latency in half—important when 100+ riders ping every 5 seconds.
+2. **What happens if the 10-second sweeper is delayed or crashes?**
+   Dispatch also filters candidates by `riders:lastseen`, so stale riders are never offered orders even before the sweeper removes them.
+3. **Why does `RiderLocationService` read active order IDs from Redis instead of Postgres?**
+   So high-frequency location pings never touch Postgres, keeping the connection pool free and allowing Neon to sleep when idle.

@@ -81,3 +81,39 @@ Expected: `Tests run: 5, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS`
    BCrypt is intentionally slow (~100 ms per hash). Creating 100 riders + 50 restaurants + 200 customers sequentially with BCrypt would take >30 seconds; batch SQL inserts without hashing finish in a fraction of a second.
 3. **Why set Hikari `minimum-idle: 0`?**
    On Neon's free tier, the database auto-sleeps after inactivity. Keeping idle connections open (`minimum-idle > 0`) prevents Neon from sleeping or causes stale-connection errors.
+
+---
+
+## Phase 2: Orders, idempotency, state machine, payment webhook
+
+### What was built (file by file)
+- `src/main/java/com/tomatolive/orders/OrderStatus.java` & `PaymentStatus.java` — Enums for `PLACED -> ACCEPTED -> READY -> PICKED_UP -> DELIVERED` / `CANCELLED` and `PENDING` / `PAID`.
+- `src/main/java/com/tomatolive/orders/OrderResponse.java` — Order JSON DTO containing `id`, `status`, `total`, `payment_status`, `rider_id`, coordinates, and all lifecycle timestamps.
+- `src/main/java/com/tomatolive/orders/OrderService.java` — Handles order creation with `Idempotency-Key` (SHA-256 request hash, atomic transaction, concurrent duplicate handling), ownership-checked retrieval, and `SELECT ... FOR UPDATE` state transitions with `order_events` audit rows and rider capacity release on `DELIVERED`/`CANCELLED`.
+- `src/main/java/com/tomatolive/orders/OrderController.java` — Exposes `POST /api/orders`, `GET /api/orders/:id`, and `POST /api/orders/:id/status`.
+- `src/main/java/com/tomatolive/payments/PaymentWebhookService.java` & `PaymentWebhookController.java` — Exposes `POST /api/payments/webhook`, verifying `X-Signature` (`t=...,v1=...`) over the raw body bytes with `MessageDigest.isEqual`, rejecting timestamps > 300s old, checking `amount == order.total`, and inserting `payment_events` idempotently in the same transaction as `payment_status = 'PAID'`.
+- `src/test/java/com/tomatolive/orders/OrderAndPaymentIntegrationTest.java` — Integration tests for idempotency (missing key, replay, conflict, 5-thread concurrent race), webhook security (forged sig, stale timestamp, amount mismatch, duplicate event), and state machine/ownership rules.
+
+### How one request flows through it
+1. Customer calls `POST /api/orders` with `Idempotency-Key: abc-123`.
+2. `OrderService` computes `total` from `items`, hashes the request body, and inside one transaction inserts into `orders`, `order_events` (`PLACED`), and `order_idempotency`. If a concurrent request with the same key commits first, `DuplicateKeyException` rolls back the duplicate order and returns the original order (or `422` if the body differs).
+3. Payment provider calls `POST /api/payments/webhook`. `PaymentWebhookController` passes the raw `byte[]` body so `PaymentWebhookService` can verify the HMAC-SHA256 signature, insert the event ID into `payment_events`, and set `payment_status = 'PAID'`.
+4. Restaurant calls `POST /api/orders/:id/status` with `{"status":"ACCEPTED"}`, which locks the order row (`FOR UPDATE`), verifies `payment_status == PAID`, updates `status` + `accepted_at`, and appends an `order_events` row.
+
+### Why this design, and one alternative rejected
+- **Why:** Writing `order_idempotency` in the same database transaction as `orders` guarantees we never create an orphan order without an idempotency record, even under concurrent retries. Reading `@RequestBody byte[]` in the webhook controller guarantees signature verification uses the exact wire bytes before JSON parsing.
+- **Alternative rejected:** Checking idempotency in Redis before writing to Postgres, which can still create duplicate orders if two requests arrive simultaneously or if Redis restarts.
+
+### Verification commands & expected output
+```bash
+JAVA_HOME=/home/arijit/.jdks/openjdk-27.0.1.1 ./mvnw test
+```
+Expected: `Tests run: 7, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS`.
+
+### 3 Interview Questions
+1. **Why must the payment webhook verify HMAC-SHA256 on the raw body bytes instead of re-serializing the parsed JSON?**
+   Whitespace or key ordering changes during re-serialization would produce a different byte sequence and break the signature.
+2. **Why use `MessageDigest.isEqual` instead of `String.equals` or `Arrays.equals`?**
+   `MessageDigest.isEqual` runs in constant time, preventing timing side-channel attacks where an attacker guesses signature bytes by measuring response times.
+3. **What happens if two identical `POST /api/orders` requests with the same `Idempotency-Key` arrive at the exact same millisecond?**
+   Both insert their own `orders` row in separate transactions, then race on `order_idempotency`'s primary key `(customer_id, idempotency_key)`. One commits; the loser hits `DuplicateKeyException`, its transaction rolls back (leaving no orphan order), and it returns the winner's order.

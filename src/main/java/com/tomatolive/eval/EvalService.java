@@ -27,16 +27,20 @@ public class EvalService {
         this.jwtService = jwtService;
     }
 
-    public record RiderActor(UUID id, String token, int capacity) {}
+    public record RiderActor(UUID id, String token, int capacity) {
+    }
 
-    public record ActorToken(UUID id, String token) {}
+    public record ActorToken(UUID id, String token) {
+    }
 
     public record EvalActorsResponse(
             List<RiderActor> riders,
             List<ActorToken> restaurants,
-            List<ActorToken> customers) {}
+            List<ActorToken> customers) {
+    }
 
-    private record UserInsert(UUID id, String email, Role role, String name, Double lat, Double lng) {}
+    private record UserInsert(UUID id, String email, Role role, String name, Double lat, Double lng) {
+    }
 
     @Transactional
     public EvalActorsResponse createActors(
@@ -58,7 +62,8 @@ public class EvalService {
             UUID id = UUID.randomUUID();
             String email = "eval-rider-" + batchTag + "-" + i + "@eval.local";
             allUsers.add(new UserInsert(id, email, Role.RIDER, "Eval Rider " + i, null, null));
-            riderActors.add(new RiderActor(id, jwtService.issueToken(id, email, Role.RIDER, EVAL_TOKEN_TTL), riderCapacity));
+            riderActors.add(
+                    new RiderActor(id, jwtService.issueToken(id, email, Role.RIDER, EVAL_TOKEN_TTL), riderCapacity));
         }
 
         for (int i = 0; i < restaurantsCount; i++) {
@@ -119,7 +124,6 @@ public class EvalService {
         double dLat = (rKm * Math.cos(theta)) / 111.32;
         double cosLat = Math.max(0.01, Math.cos(Math.toRadians(lat)));
         double dLng = (rKm * Math.sin(theta)) / (111.32 * cosLat);
-        return new double[] {lat + dLat, lng + dLng};
+        return new double[] { lat + dLat, lng + dLng };
     }
 }
-

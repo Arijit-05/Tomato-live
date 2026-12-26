@@ -15,3 +15,9 @@
 - Generated `auth` package (`Role`, `AuthPrincipal`, `JwtService`, `JwtAuthFilter`, `SecurityConfig`, `AuthService`, `AuthController`, `AdminSeeder`).
 - Generated `eval` package (`EvalService`, `EvalController`) and `AuthAndEvalIntegrationTest`.
 - Appended Phase 1 notes to `docs/WALKTHROUGH.md`, `docs/BUGS.md`, and `docs/AI_USAGE.md`.
+
+## Phase 2: What AI generated
+- Generated `orders` package (`OrderStatus`, `PaymentStatus`, `OrderResponse`, `OrderService`, `OrderController`).
+- Generated `payments` package (`PaymentWebhookService`, `PaymentWebhookController`).
+- Generated `OrderAndPaymentIntegrationTest`.
+- Appended Phase 2 notes to `docs/WALKTHROUGH.md` and `docs/AI_USAGE.md`.

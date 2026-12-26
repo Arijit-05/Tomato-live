@@ -192,3 +192,39 @@ Expected: `Tests run: 10, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS
    If two dispatch worker threads try to offer different orders to the same rider simultaneously, `SKIP LOCKED` lets the second thread immediately skip to the next nearby rider instead of blocking.
 3. **Why does the 15-second reconciler check `dispatch:awaiting` in Redis first?**
    When there are no active unassigned `READY` orders, `dispatch:awaiting` is empty, so the reconciler returns without touching Postgres—allowing Neon's free database to sleep.
+
+---
+
+## Phase 5: SSE tracking and ETA
+
+### What was built (file by file)
+- `src/main/java/com/tomatolive/tracking/EtaCalculator.java` — Haversine distance * 1.3 road factor / 20 km/h; before pickup uses `max(rider_to_restaurant, remaining_prep) + restaurant_to_customer`; after pickup uses `rider_to_customer`; returns `null` when rider location is unknown or order is cancelled.
+- `src/main/java/com/tomatolive/tracking/RedisPubSubConfig.java` — Configures `RedisMessageListenerContainer` for Redis Pub/Sub subscriptions.
+- `src/main/java/com/tomatolive/tracking/TrackingService.java` — Enforces customer/admin ownership, sends initial `snapshot` SSE event, subscribes to `order:events:<orderId>`, forwards `status`/`location`/`eta` events, sends 15-second heartbeats, and cleans up listeners on disconnect.
+- `src/main/java/com/tomatolive/tracking/TrackingController.java` — Exposes `GET /api/orders/:id/track` (`text/event-stream`), authenticated by `Authorization` header or `?token=` (never logged).
+- `src/main/java/com/tomatolive/orders/OrderService.java` & `RiderLocationService.java` — Publish `status`, `location`, and `eta` events to `order:events:<orderId>` via Redis Pub/Sub without extra Postgres queries on location pings.
+- `src/test/java/com/tomatolive/tracking/TrackingIntegrationTest.java` — Tests ETA math (before pickup, after pickup, `null` when unknown/cancelled) and SSE `?token=` auth + `snapshot` event.
+
+### How one request flows through it
+1. Customer opens `GET /api/orders/:id/track?token=<jwt>`.
+2. `JwtAuthFilter` authenticates the token (without logging it) and `TrackingService.subscribe` verifies the caller owns the order (or is `admin`).
+3. `TrackingService` builds and sends the `snapshot` event (current status, rider location from Redis `riders:geo`, and computed ETA) and subscribes to `order:events:<orderId>`.
+4. Whenever the rider pings `POST /api/riders/:id/location` or the order status changes, Redis Pub/Sub pushes `location`, `eta`, and `status` events down the `SseEmitter`, with a 15-second heartbeat keeping the connection alive.
+
+### Why this design, and one alternative rejected
+- **Why:** Redis Pub/Sub decouples the producer (rider pings / status changes) from the SSE stream, and reading `order:meta:<orderId>` from Redis lets location pings compute and broadcast `eta` without querying Postgres.
+- **Alternative rejected:** Polling Postgres every 2 seconds from the SSE endpoint, which would burn database connections and wake Neon Postgres continuously.
+
+### Verification commands & expected output
+```bash
+JAVA_HOME=/home/arijit/.jdks/openjdk-27.0.1.1 ./mvnw clean test
+```
+Expected: `Tests run: 12, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS`.
+
+### 3 Interview Questions
+1. **Why does SSE pass the JWT via `?token=` as well as `Authorization`?**
+   Browser `EventSource` does not support custom headers like `Authorization`, so `?token=` is required for browser clients (and must never be logged).
+2. **Why return `null` for ETA instead of an estimate when no rider is assigned?**
+   Inventing an ETA before a rider is assigned misleads the customer; returning `null` lets the client show "Finding a rider" honestly.
+3. **Why send a 15-second heartbeat on SSE?**
+   Proxies and load balancers (like Render's) close idle HTTP connections after 30-60 seconds; periodic comments keep the stream open.

@@ -188,6 +188,7 @@ public class DispatchService {
                     dispatchQueue.markOrderAssignedOrDone(order.id());
                     redis.opsForSet().add(RiderLocationService.riderActiveOrdersKey(riderId), order.id().toString());
                     Map<String, String> meta = new HashMap<>();
+                    meta.put("status", order.status().name());
                     meta.put("pickup_lat", String.valueOf(order.pickupLat()));
                     meta.put("pickup_lng", String.valueOf(order.pickupLng()));
                     meta.put("delivery_lat", String.valueOf(order.deliveryLat()));

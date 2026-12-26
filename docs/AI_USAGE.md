@@ -32,3 +32,9 @@
 - Updated `OrderService.java` with after-commit dispatch and cleanup hooks.
 - Generated `DispatchIntegrationTest`.
 - Appended Phase 4 notes to `docs/WALKTHROUGH.md`, `docs/BUGS.md`, and `docs/AI_USAGE.md`.
+
+## Phase 5: What AI generated
+- Generated `tracking` package (`EtaCalculator`, `RedisPubSubConfig`, `TrackingService`, `TrackingController`).
+- Updated `OrderService.java`, `DispatchService.java`, and `RiderLocationService.java` to publish `status` and `eta` events via Redis Pub/Sub.
+- Generated `TrackingIntegrationTest`.
+- Appended Phase 5 notes to `docs/WALKTHROUGH.md`, `docs/BUGS.md`, and `docs/AI_USAGE.md`.

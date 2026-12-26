@@ -230,8 +230,19 @@ public class OrderService {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
+                    String statusEvent = objectMapper.writeValueAsString(java.util.Map.of(
+                            "type", "status",
+                            "order_id", orderId.toString(),
+                            "status", targetStatus.name(),
+                            "ts", Instant.now().toEpochMilli()));
+                    redis.convertAndSend(RiderLocationService.orderEventsChannel(orderId.toString()), statusEvent);
+
                     if (targetStatus == OrderStatus.READY) {
                         dispatchQueue.enqueueDispatch(orderId, 0);
+                    } else if (targetStatus == OrderStatus.PICKED_UP) {
+                        if (Boolean.TRUE.equals(redis.hasKey("order:meta:" + orderId))) {
+                            redis.opsForHash().put("order:meta:" + orderId, "status", "PICKED_UP");
+                        }
                     } else if (targetStatus == OrderStatus.DELIVERED || targetStatus == OrderStatus.CANCELLED) {
                         dispatchQueue.markOrderAssignedOrDone(orderId);
                         if (order.riderId() != null) {

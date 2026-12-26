@@ -2,9 +2,13 @@ package com.tomatolive.riders;
 
 import com.tomatolive.auth.AuthPrincipal;
 import com.tomatolive.auth.Role;
+import com.tomatolive.orders.OrderStatus;
 import com.tomatolive.shared.ApiException;
+import com.tomatolive.tracking.EtaCalculator;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -65,7 +69,28 @@ public class RiderLocationService {
                     "lng", lng,
                     "ts", nowMs));
             for (String orderId : activeOrders) {
-                redis.convertAndSend(orderEventsChannel(orderId), payload);
+                String channel = orderEventsChannel(orderId);
+                redis.convertAndSend(channel, payload);
+
+                Map<Object, Object> meta = redis.opsForHash().entries("order:meta:" + orderId);
+                if (meta != null && meta.containsKey("pickup_lat") && meta.containsKey("delivery_lat")) {
+                    OrderStatus status = meta.containsKey("status")
+                            ? OrderStatus.valueOf(meta.get("status").toString())
+                            : OrderStatus.READY;
+                    double pickupLat = Double.parseDouble(meta.get("pickup_lat").toString());
+                    double pickupLng = Double.parseDouble(meta.get("pickup_lng").toString());
+                    double deliveryLat = Double.parseDouble(meta.get("delivery_lat").toString());
+                    double deliveryLng = Double.parseDouble(meta.get("delivery_lng").toString());
+                    Double eta = EtaCalculator.computeFromCoords(
+                            status, null, pickupLat, pickupLng, deliveryLat, deliveryLng,
+                            lat, lng, Instant.ofEpochMilli(nowMs));
+                    Map<String, Object> etaMap = new LinkedHashMap<>();
+                    etaMap.put("type", "eta");
+                    etaMap.put("order_id", orderId);
+                    etaMap.put("eta_minutes", eta);
+                    etaMap.put("ts", nowMs);
+                    redis.convertAndSend(channel, objectMapper.writeValueAsString(etaMap));
+                }
             }
         }
     }

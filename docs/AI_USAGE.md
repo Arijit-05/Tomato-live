@@ -7,3 +7,11 @@
 
 ## What I checked and changed
 *(To be filled in by the project owner.)*
+
+
+## Phase 1: What AI generated
+- Updated `pom.xml` with JDBC, Flyway, PostgreSQL, Spring Security, and JJWT dependencies.
+- Generated `src/main/resources/db/migration/V1__init.sql`.
+- Generated `auth` package (`Role`, `AuthPrincipal`, `JwtService`, `JwtAuthFilter`, `SecurityConfig`, `AuthService`, `AuthController`, `AdminSeeder`).
+- Generated `eval` package (`EvalService`, `EvalController`) and `AuthAndEvalIntegrationTest`.
+- Appended Phase 1 notes to `docs/WALKTHROUGH.md`, `docs/BUGS.md`, and `docs/AI_USAGE.md`.

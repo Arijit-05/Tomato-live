@@ -4,6 +4,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.tomatolive.auth.JwtService;
+import com.tomatolive.auth.Role;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -17,6 +20,9 @@ class HealthControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private JwtService jwtService;
+
     @Test
     void healthReturnsOk() throws Exception {
         mockMvc.perform(get("/health"))
@@ -26,7 +32,9 @@ class HealthControllerTest {
 
     @Test
     void unknownRouteReturnsStandard404Error() throws Exception {
-        mockMvc.perform(get("/api/does-not-exist"))
+        String token = jwtService.issueToken(UUID.randomUUID(), "user@test.local", Role.CUSTOMER);
+        mockMvc.perform(get("/api/does-not-exist")
+                        .header("Authorization", "Bearer " + token))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error.code").value("NOT_FOUND"))
                 .andExpect(jsonPath("$.error.message").exists())

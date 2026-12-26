@@ -1,0 +1,14 @@
+{
+    "configurations": [
+        {
+            "type": "java",
+            "name": "Spring Boot-TomatoLiveApplication<com.tomatolive-tomato-live>",
+            "request": "launch",
+            "cwd": "${workspaceFolder}",
+            "mainClass": "com.tomatolive.TomatoLiveApplication",
+            "projectName": "com.tomatolive-tomato-live",
+            "args": "",
+            "envFile": "${workspaceFolder}/.env"
+        }
+    ]
+}

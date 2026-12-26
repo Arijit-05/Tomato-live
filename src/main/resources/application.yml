@@ -4,10 +4,39 @@ server:
 spring:
   application:
     name: tomato-live
+  config:
+    import: optional:file:.env[.properties]
+  datasource:
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+    hikari:
+      minimum-idle: 0
+      maximum-pool-size: 10
+  data:
+    redis:
+      url: ${REDIS_URL:}
+
+jwt:
+  secret: ${JWT_SECRET:dev-only-jwt-secret-change-in-production-32bytes}
+
+webhook:
+  secret: ${WEBHOOK_SECRET:whsec_aiopen_r2_test}
+
+enable-eval-hooks: ${ENABLE_EVAL_HOOKS:true}
+offer-timeout-ms: ${OFFER_TIMEOUT_MS:30000}
+dispatch-radius-km: ${DISPATCH_RADIUS_KM:5}
+
+gemini:
+  api-key: ${GEMINI_API_KEY:}
+  model: ${GEMINI_MODEL:gemini-3.1-flash-lite}
+
+admin:
+  email: ${ADMIN_EMAIL:}
+  password: ${ADMIN_PASSWORD:}
 
 springdoc:
   swagger-ui:
     path: /docs
   api-docs:
     path: /v3/api-docs
-

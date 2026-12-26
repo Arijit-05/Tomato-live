@@ -39,3 +39,45 @@ Expected: `Tests run: 3, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS`
    Spring Boot's default error response uses a different JSON shape (`timestamp`, `status`, `error`, `path`). `@RestControllerAdvice` intercepts all exceptions—including `404`s and validation failures—so every endpoint returns one consistent `{"error":{"code","message","details"}}` format.
 3. **Why use a multi-stage `Dockerfile`?**
    The build stage needs the full JDK and Maven to compile the `.jar`, which is large. The second stage copies only the compiled `.jar` into a slim JRE image, saving memory and disk space on Render's 512 MB free tier.
+
+
+---
+
+## Phase 1: Database schema, auth and roles, eval hook
+
+### What was built (file by file)
+- `pom.xml` — Added `spring-boot-starter-jdbc`, `spring-boot-starter-flyway`, `flyway-database-postgresql`, `postgresql`, `spring-boot-starter-security`, `jjwt` (`0.13.0`), and `spring-security-test`.
+- `src/main/resources/application.yml` — Configured `spring.config.import: optional:file:.env[.properties]` and HikariCP (`minimum-idle: 0`, `maximum-pool-size: 10`) so Neon Postgres can sleep when idle.
+- `src/main/resources/db/migration/V1__init.sql` — Flyway migration creating `users`, `riders` (with `CHECK (active_count >= 0 AND active_count <= capacity)`), `orders`, `order_idempotency`, `order_events`, `payment_events`, and `dispatch_offers` (with partial unique indexes for one `PENDING` and one `ACCEPTED` offer per order).
+- `src/main/java/com/tomatolive/auth/Role.java` & `AuthPrincipal.java` — Role enum (`customer`, `restaurant`, `rider`, `admin`) and authenticated user record.
+- `src/main/java/com/tomatolive/auth/JwtService.java` — Issues and verifies HS256 JWT tokens (`24h` default, `60d` for eval actors).
+- `src/main/java/com/tomatolive/auth/JwtAuthFilter.java` — Extracts `Authorization: Bearer <token>` (or `?token=` on `/track`) and populates Spring Security's context.
+- `src/main/java/com/tomatolive/auth/SecurityConfig.java` — Stateless security filter chain, BCrypt `PasswordEncoder`, and JSON `401`/`403` error responses.
+- `src/main/java/com/tomatolive/auth/AuthService.java`, `AuthController.java`, `AdminSeeder.java` — `POST /api/auth/register`, `POST /api/auth/login`, and startup admin seeding from `ADMIN_EMAIL`/`ADMIN_PASSWORD`.
+- `src/main/java/com/tomatolive/eval/EvalService.java` & `EvalController.java` — `POST /api/eval/actors` (gated by `ENABLE_EVAL_HOOKS=true`), bulk-inserting actors with no password hashing, random 2 km coordinates, and 60-day JWTs.
+- `src/test/java/com/tomatolive/auth/AuthAndEvalIntegrationTest.java` — Integration tests for register, login, admin self-register block, duplicate email, 401 on protected routes, and bulk eval actor creation.
+
+### How one request flows through it
+1. A client calls `POST /api/auth/register` with email, password, and role (`customer`).
+2. `SecurityConfig` permits `/api/auth/register` without a JWT.
+3. `AuthController` validates the JSON body with Bean Validation (`@Valid`) and calls `AuthService.register(...)`.
+4. `AuthService` rejects `role=admin`, checks email uniqueness, hashes the password with BCrypt, inserts the row into `users` via `JdbcClient`, and returns `{id, email, role, token}`.
+5. On subsequent requests (e.g., `GET /api/orders/:id`), `JwtAuthFilter` reads the `Authorization: Bearer <token>` header, verifies the signature via `JwtService`, and attaches the `AuthPrincipal` and `ROLE_CUSTOMER` authority so controllers can check both role and ownership.
+
+### Why this design, and one alternative rejected
+- **Why:** Using Flyway + plain SQL (`JdbcClient` / `JdbcTemplate`) keeps every SQL query, lock (`FOR UPDATE`), and constraint explicit with zero ORM overhead. Using `JdbcTemplate.batchUpdate` without BCrypt in `/api/eval/actors` lets us create hundreds of test actors in milliseconds.
+- **Alternative rejected:** Using Spring Data JPA / Hibernate, which hides SQL queries, complicates explicit `SELECT ... FOR UPDATE SKIP LOCKED` locking, and adds startup memory overhead on a 512 MB Render instance.
+
+### Verification commands & expected output
+```bash
+JAVA_HOME=/home/arijit/.jdks/openjdk-27.0.1.1 ./mvnw test
+```
+Expected: `Tests run: 5, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS`.
+
+### 3 Interview Questions
+1. **Why use `JdbcClient` + Flyway instead of JPA/Hibernate?**
+   In a dispatch system with concurrent locks (`SELECT ... FOR UPDATE SKIP LOCKED`) and partial unique indexes, plain SQL gives us 100% visibility and control over every query and transaction, without JPA's hidden queries or memory overhead.
+2. **Why does `POST /api/eval/actors` skip BCrypt password hashing and use batch inserts?**
+   BCrypt is intentionally slow (~100 ms per hash). Creating 100 riders + 50 restaurants + 200 customers sequentially with BCrypt would take >30 seconds; batch SQL inserts without hashing finish in a fraction of a second.
+3. **Why set Hikari `minimum-idle: 0`?**
+   On Neon's free tier, the database auto-sleeps after inactivity. Keeping idle connections open (`minimum-idle > 0`) prevents Neon from sleeping or causes stale-connection errors.

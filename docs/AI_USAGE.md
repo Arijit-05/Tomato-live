@@ -38,3 +38,9 @@
 - Updated `OrderService.java`, `DispatchService.java`, and `RiderLocationService.java` to publish `status` and `eta` events via Redis Pub/Sub.
 - Generated `TrackingIntegrationTest`.
 - Appended Phase 5 notes to `docs/WALKTHROUGH.md`, `docs/BUGS.md`, and `docs/AI_USAGE.md`.
+
+## Phase 6: What AI generated
+- Generated `support` package (`DelayReason`, `DelayReasonService`, `SupportTools`, `GeminiClient`, `SupportService`, `SupportController`).
+- Updated `AdminController.java` with `GET /api/admin/delays` and `OrderService.java` (`if`-based role checks).
+- Generated `SupportIntegrationTest`.
+- Appended Phase 6 notes to `docs/WALKTHROUGH.md`, `docs/BUGS.md`, and `docs/AI_USAGE.md`.

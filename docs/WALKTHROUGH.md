@@ -228,3 +228,40 @@ Expected: `Tests run: 12, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS
    Inventing an ETA before a rider is assigned misleads the customer; returning `null` lets the client show "Finding a rider" honestly.
 3. **Why send a 15-second heartbeat on SSE?**
    Proxies and load balancers (like Render's) close idle HTTP connections after 30-60 seconds; periodic comments keep the stream open.
+
+---
+
+## Phase 6: AI support and delay reasons
+
+### What was built (file by file)
+- `src/main/java/com/tomatolive/support/DelayReason.java` — Enum for the 10 deterministic delay reasons (`PAYMENT_PENDING`, `RESTAURANT_SLOW_ACCEPT`, `KITCHEN_DELAY`, `NO_RIDER_AVAILABLE`, `OFFER_TIMEOUTS`, `RIDER_SLOW_PICKUP`, `RIDER_OFFLINE`, `TRANSIT_DELAY`, `CANCELLED`, `ON_TIME`).
+- `src/main/java/com/tomatolive/support/DelayReasonService.java` — Evaluates an order's current status, timestamps, Redis `riders:lastseen`, and expired offer count to return a deterministic `DelayReason`.
+- `src/main/java/com/tomatolive/support/SupportTools.java` — Read-only tools (`get_order`, `get_order_timeline`, `get_rider_eta`, `get_delay_reason`) that enforce order ownership inside every tool.
+- `src/main/java/com/tomatolive/support/GeminiClient.java` — Calls the Gemini REST API (`GEMINI_MODEL`, `GEMINI_API_KEY`) via `RestClient` with function calling (up to 3 turns), rejects responses that call no tool or contradict the database status, and returns `null` on timeout/error/quota so the caller falls back.
+- `src/main/java/com/tomatolive/support/SupportService.java` & `SupportController.java` — Exposes `POST /api/support/ask` (defaulting to caller's latest order), returning `status`, `eta_minutes`, `delay_reason` from code and `source: "llm" | "fallback"`.
+- `src/main/java/com/tomatolive/dispatch/AdminController.java` — Added `GET /api/admin/delays` summarizing active orders by `DelayReason`.
+- `src/test/java/com/tomatolive/support/SupportIntegrationTest.java` — Tests latest-order defaulting, ownership (`403`), deterministic fallback, `GET /api/admin/delays`, and status contradiction detection.
+
+### How one request flows through it
+1. Customer calls `POST /api/support/ask` with `{"question":"Where is my order?"}` (and optional `order_id`).
+2. `SupportService` resolves the order (or latest order for the caller) and enforces ownership via `OrderService.getOrder`.
+3. Code computes `eta_minutes` (`TrackingService`) and `delay_reason` (`DelayReasonService`).
+4. `GeminiClient` calls Gemini with the 4 read-only tool declarations. If Gemini calls tools and gives a consistent answer, `source` is `"llm"`; if Gemini fails, times out, skips tools, or contradicts `order.status`, `SupportService` builds a deterministic template answer with `source: "fallback"`.
+
+### Why this design, and one alternative rejected
+- **Why:** Computing `status`, `eta_minutes`, and `delay_reason` in deterministic Java code—and validating the LLM's output against the DB status—prevents AI hallucinations from misleading customers while still giving natural-language answers when Gemini is healthy.
+- **Alternative rejected:** Using a heavy AI framework (like LangChain4j / Spring AI) or letting the LLM return structured `status`/`eta_minutes` JSON directly, which adds memory overhead and risks hallucinated numbers.
+
+### Verification commands & expected output
+```bash
+JAVA_HOME=/home/arijit/.jdks/temurin-25 ./mvnw clean test
+```
+Expected: `Tests run: 14, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS`.
+
+### 3 Interview Questions
+1. **Why must `status`, `eta_minutes`, and `delay_reason` come from code instead of the LLM?**
+   LLMs can hallucinate numbers or misstate statuses; computing them in code guarantees the structured fields are always 100% consistent with Postgres and Redis.
+2. **How do you prevent a customer from asking the AI about someone else's order?**
+   Ownership is enforced both in `SupportService` and inside every `SupportTools` method via `orderService.getOrder(caller, orderId)`.
+3. **What happens if Gemini hits quota (429), times out, or skips calling tools?**
+   `GeminiClient` returns `null`, and `SupportService` immediately returns a clear template answer built from the real DB/Redis data with `source: "fallback"`.

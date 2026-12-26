@@ -275,14 +275,11 @@ public class OrderService {
             case DELIVERED -> role == Role.RIDER
                     && caller.userId().equals(order.riderId())
                     && current == OrderStatus.PICKED_UP;
-            case CANCELLED -> switch (role) {
-                case CUSTOMER -> current == OrderStatus.PLACED;
-                case RESTAURANT -> current == OrderStatus.PLACED || current == OrderStatus.ACCEPTED;
-                case ADMIN -> current == OrderStatus.PLACED
-                        || current == OrderStatus.ACCEPTED
-                        || current == OrderStatus.READY;
-                case RIDER -> false;
-            };
+            case CANCELLED -> (role == Role.CUSTOMER && current == OrderStatus.PLACED)
+                    || (role == Role.RESTAURANT && (current == OrderStatus.PLACED || current == OrderStatus.ACCEPTED))
+                    || (role == Role.ADMIN && (current == OrderStatus.PLACED
+                            || current == OrderStatus.ACCEPTED
+                            || current == OrderStatus.READY));
             case PLACED -> false;
         };
 
@@ -293,12 +290,17 @@ public class OrderService {
     }
 
     private static boolean canViewOrder(AuthPrincipal caller, OrderResponse order) {
-        return switch (caller.role()) {
-            case ADMIN -> true;
-            case CUSTOMER -> caller.userId().equals(order.customerId());
-            case RESTAURANT -> caller.userId().equals(order.restaurantId());
-            case RIDER -> caller.userId().equals(order.riderId());
-        };
+        Role role = caller.role();
+        if (role == Role.ADMIN) {
+            return true;
+        }
+        if (role == Role.CUSTOMER) {
+            return caller.userId().equals(order.customerId());
+        }
+        if (role == Role.RESTAURANT) {
+            return caller.userId().equals(order.restaurantId());
+        }
+        return caller.userId().equals(order.riderId());
     }
 
     private OrderResponse findOrderById(UUID orderId) {
